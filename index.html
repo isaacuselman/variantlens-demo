@@ -29,11 +29,11 @@
 </style>
 
 <h1>VariantLens</h1>
-<div class="muted">ClinVar, gnomAD, AlphaMissense, REVEL, CADD and saturation-genome-editing data on one row per BRCA1/2 variant.</div>
+<div class="muted" id="lede">Public BRCA1/2 variant data on one row per variant.</div>
 <p class="ruo"><strong>Research use only.</strong> Not a clinical interpretation of any individual's
 variant. No patient data is accepted or stored. Everything here is public annotation data.
-<br><strong>Non-commercial.</strong> The AlphaMissense values here are shared under CC BY-NC-SA 4.0
-(see sources below).</p>
+<br><strong>Non-commercial.</strong> Several predictor scores here are free for non-commercial use
+only (see sources and terms below).</p>
 
 <form id="f">
   <input id="q" placeholder="17-43057051-C-T, BRCA1 R1699W, c.5096G>A, or a ClinVar ID" autocomplete="off">
@@ -66,6 +66,11 @@ fetch('table.json').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j
     `${j.n} variants · built ${j.built || 'unknown'}` +
     (j.clinvar_release ? ` · ClinVar release ${j.clinvar_release}` : '') +
     (j.synthetic ? ' · SYNTHETIC FIXTURE DATA' : '') + ` · loaded in ${Math.round(performance.now() - t0)} ms`;
+  const NAMES = {clinvar: 'ClinVar', gnomad: 'gnomAD', alphamissense: 'AlphaMissense', revel: 'REVEL',
+    cadd: 'CADD', bayesdel: 'BayesDel', popeve: 'popEVE', sge: 'saturation-genome-editing'};
+  const names = Object.keys(j.sources || {}).map(k => NAMES[k] || k);
+  if (names.length) document.getElementById('lede').textContent =
+    `${names.slice(0, -1).join(', ')} and ${names.slice(-1)} data on one row per BRCA1/2 variant.`;
   document.getElementById('terms').innerHTML = 'Sources and terms:<br>' +
     Object.values(j.sources || {}).map(esc).join('<br>');
   if (j.synthetic) document.querySelector('.ruo').insertAdjacentHTML('beforeend',
@@ -92,6 +97,8 @@ function card(v) {
     ['AlphaMissense', n(v.am_score) === null ? '—' : `${fmt(n(v.am_score))} <span class="muted">(${esc(sig(v.am_class) || '?')})</span>`],
     ['REVEL', n(v.revel) === null ? '—' : fmt(n(v.revel))],
     ['CADD PHRED', n(v.cadd_phred) === null ? '—' : fmt(n(v.cadd_phred), 1)],
+    ...(J.cols.includes('bayesdel') ? [['BayesDel', n(v.bayesdel) === null ? '—' : fmt(n(v.bayesdel))]] : []),
+    ...(J.cols.includes('popeve') ? [['popEVE', n(v.popeve) === null ? '—' : fmt(n(v.popeve)) + ' <span class="muted">(lower is worse)</span>']] : []),
     ['SGE function', n(v.sge_score) === null ? '—' : `${fmt(n(v.sge_score))} <span class="muted">(${esc(v.sge_class || '?')})</span>`],
     ['Evidence', v.evidence_points == null ? '—' : `${v.evidence_points > 0 ? '+' : ''}${v.evidence_points} points, leans ${esc(v.leans)}`],
   ];
