@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>VariantLens: BRCA1/2 evidence on one row</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { --fg:#1a1a1a; --mut:#666; --line:#e2e2e2; --warn:#8a4b00; --warnbg:#fff8ed; }
+  * { box-sizing:border-box }
+  body { font:16px/1.55 ui-sans-serif,system-ui,sans-serif; color:var(--fg); margin:0;
+         padding:2rem 1rem 4rem; max-width:62rem; margin-inline:auto }
+  h1 { font-size:1.4rem; margin:0 0 .2rem }
+  .ruo { background:var(--warnbg); border:1px solid #f0d9b5; color:var(--warn);
+         padding:.5rem .7rem; border-radius:6px; font-size:.84rem; margin:.8rem 0 1.4rem }
+  form { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem }
+  input,button,select { font:inherit; padding:.5rem .7rem; border:1px solid var(--line); border-radius:6px }
+  input { flex:1; min-width:14rem } button { cursor:pointer; background:#1a1a1a; color:#fff; border-color:#1a1a1a }
+  table { border-collapse:collapse; width:100%; font-size:.86rem }
+  th,td { text-align:left; padding:.42rem .5rem; border-bottom:1px solid var(--line); vertical-align:top }
+  th { font-weight:600; color:var(--mut); font-size:.78rem; text-transform:uppercase; letter-spacing:.03em }
+  tr:hover td { background:#fafafa }
+  .flag { color:var(--warn); font-size:.8rem }
+  .muted { color:var(--mut) } .num { font-variant-numeric:tabular-nums }
+  .card { border:1px solid var(--line); border-radius:8px; padding:1rem; margin-bottom:1.2rem }
+  .kv { display:grid; grid-template-columns:7.5rem 1fr; gap:.3rem .8rem; font-size:.9rem }
+  footer { margin-top:2.5rem; color:var(--mut); font-size:.82rem }
+  button.alt { background:#fff; color:#1a1a1a; border-color:var(--line) }
+  .scroll { overflow-x:auto }
+  code { background:#f4f4f4; padding:.1rem .3rem; border-radius:3px; font-size:.85em }
+</style>
+
+<h1>VariantLens</h1>
+<div class="muted">ClinVar, gnomAD, AlphaMissense and saturation-genome-editing data on one row per BRCA1/2 variant.</div>
+<p class="ruo"><strong>Research use only.</strong> Not a clinical interpretation of any individual's
+variant. No patient data is accepted or stored. Everything here is public annotation data.
+<br><strong>Non-commercial.</strong> The AlphaMissense values here are shared under CC BY-NC-SA 4.0
+(see sources below).</p>
+
+<form id="f">
+  <input id="q" placeholder="17-43057051-C-T, BRCA1:p.Arg1699Trp, or BRCA1 R1699W" autocomplete="off">
+  <button>Look up</button>
+  <button type="button" id="disBtn" class="alt">SGE vs ClinVar</button>
+  <button type="button" id="triageBtn" class="alt">Triage list</button>
+</form>
+
+<div id="out"></div>
+
+<footer>
+  <div id="src"></div>
+  <div id="terms" style="margin-top:.6rem"></div>
+</footer>
+
+<script>
+// Static deploy: table.json is written by scripts/export_site.py. No server, no accounts, no database.
+let TABLE = null, ORDER = [], DIS = [];
+const out = document.getElementById('out'), q = document.getElementById('q');
+const n = v => (v === null || v === undefined || v === '') ? null : Number(v);
+const fmt = (v, d = 3) => v === null ? '—' : (Math.abs(v) < 0.001 && v !== 0 ? v.toExponential(2) : v.toFixed(d));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+fetch('table.json').then(r => r.ok ? r.json() : Promise.reject(r.status)).then(j => {
+  TABLE = j.variants; ORDER = j.triage_order || Object.keys(TABLE); DIS = j.sge_disagreements || [];
+  document.getElementById('src').textContent =
+    `${j.n ?? Object.keys(TABLE).length} variants · built ${j.built || 'unknown'}` +
+    (j.clinvar_release ? ` · ClinVar release ${j.clinvar_release}` : '') +
+    (j.synthetic ? ' · SYNTHETIC FIXTURE DATA' : '');
+  document.getElementById('terms').innerHTML = 'Sources and terms:<br>' +
+    Object.values(j.sources || {}).map(esc).join('<br>');
+  if (j.synthetic) document.querySelector('.ruo').insertAdjacentHTML('beforeend',
+    '<br><strong>This build uses synthetic fixture data.</strong> Values are invented and mean nothing.');
+  const k = location.hash.slice(1);
+  if (k === 'triage') showTriage(); else if (k && TABLE[k]) show(k); else showDisagreements();
+}).catch(e => out.innerHTML = `<p class="muted">No <code>table.json</code> yet (${esc(e)}). Run <code>python scripts/export_site.py</code>.</p>`);
+
+function row(k) { return Object.assign({key: k}, TABLE[k]); }
+
+function card(v) {
+  const kv = [
+    ['cDNA', v.sge_hgvs ? esc(v.sge_hgvs) : '—'],
+    ['ClinVar', `${esc(sig(v.clinvar_sig) || 'not submitted')}${v.clinvar_stars != null ? ` (${v.clinvar_stars} star)` : ''}
+      <div class="muted" style="font-size:.8rem">${esc(sig(v.clinvar_revstat))}</div>`],
+    ['Consequence', esc(sig(v.clinvar_consequence) || '—')],
+    ['gnomAD', n(v.gnomad_af) === null ? 'absent' : `AF = ${fmt(n(v.gnomad_af))}`],
+    ['AlphaMissense', n(v.am_score) === null ? '—' : `${fmt(n(v.am_score))} <span class="muted">(${esc(v.am_class || '?')})</span>`],
+    ['SGE function', n(v.sge_score) === null ? '—' : `${fmt(n(v.sge_score))} <span class="muted">(${esc(v.sge_class || '?')})</span>`],
+    ['Evidence', v.evidence_points == null ? '—' : `${v.evidence_points > 0 ? '+' : ''}${v.evidence_points} points, leans ${esc(v.leans)}`],
+  ];
+  return `<div class="card"><div style="font-weight:600;margin-bottom:.6rem">${esc(v.key)}
+    <span class="muted">${esc(v.gene || '')} ${esc(v.protein_variant || '')}</span></div>
+    <div class="kv">${kv.map(([a, b]) => `<div class="muted">${a}</div><div>${b}</div>`).join('')}</div>
+    ${(v.flags || []).map(f => `<div class="flag" style="margin-top:.5rem">! ${esc(f)}</div>`).join('')}
+    <div class="muted" style="margin-top:.7rem;font-size:.8rem">
+      <a href="https://www.ncbi.nlm.nih.gov/clinvar/variation/${encodeURIComponent(v.clinvar_id || '')}/"
+         target="_blank" rel="noopener">ClinVar record</a></div></div>`;
+}
+
+function showTriage() {
+  if (location.hash !== '#triage') history.replaceState(null, '', '#triage');
+  const rows = ORDER.slice(0, 50).map(row);
+  out.innerHTML = `<p class="muted">Top ${rows.length} VUS and conflicting variants, most
+    pathogenic-leaning first: signed evidence points from AlphaMissense, SGE and gnomAD frequency.
+    ClinVar's own label is not an input. On past ClinVar releases this order finds later upgrades to
+    pathogenic about as well as AlphaMissense alone, and does better only where SGE data exists.</p>
+    <div class="scroll"><table><thead><tr><th>Variant</th><th>Gene</th><th>Protein</th><th>ClinVar</th>
+    <th class="num">gnomAD AF</th><th class="num">AlphaMiss.</th><th>SGE</th><th class="num">Points</th><th>Flags</th></tr></thead>
+    <tbody>${rows.map(v => `<tr>
+      <td>${link(v)}</td>
+      <td>${esc(v.gene)}</td><td>${esc(v.protein_variant || '')}</td>
+      <td>${esc(sig(v.clinvar_sig).slice(0, 30))}</td>
+      <td class="num">${fmt(n(v.gnomad_af))}</td><td class="num">${fmt(n(v.am_score), 2)}</td>
+      <td>${esc(v.sge_class || '—')}</td>
+      <td class="num">${v.evidence_points > 0 ? '+' : ''}${v.evidence_points ?? ''}</td>
+      <td class="flag">${esc((v.flags || []).join('; '))}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function sig(s) { return String(s ?? '').replace(/_/g, ' ').replace(/,\s*/g, ', '); }
+function cdna(h) { return String(h || '').replace(/^NM_[0-9.]+:/, ''); }
+function link(v) { return `<a href="#${esc(v.key)}" onclick="show('${esc(v.key)}');return false">${esc(v.key)}</a>`; }
+
+function showDisagreements() {
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  const rows = DIS.filter(k => TABLE[k]).map(row);
+  const p = rows.filter(v => /pathogenic/i.test(v.clinvar_sig || '')).length;
+  out.innerHTML = `<h2 style="font-size:1.1rem;margin:.2rem 0 .4rem">BRCA1 variants where SGE and ClinVar disagree</h2>
+    <p class="muted">${rows.length} variants where ClinVar's settled call and the Findlay 2018 saturation
+    genome editing class point opposite ways: ${p} called pathogenic or likely pathogenic that score
+    functional, and ${rows.length - p} called benign or likely benign that score loss-of-function.
+    Neither side is ground truth. If any row is a join error rather than a real disagreement,
+    that is the most useful thing to know.</p>
+    <div class="scroll"><table><thead><tr><th>Variant (GRCh38)</th><th>cDNA (NM_007294.3)</th><th>Protein</th>
+    <th>ClinVar call</th><th>Review</th><th>SGE</th><th class="num">AlphaMiss.</th><th class="num">gnomAD AF</th>
+    <th>Consequence</th></tr></thead>
+    <tbody>${rows.map(v => `<tr>
+      <td>${link(v)}</td><td>${esc(cdna(v.sge_hgvs)) || '—'}</td><td>${esc(v.protein_variant || '—')}</td>
+      <td>${esc(sig(v.clinvar_sig))}</td>
+      <td>${v.clinvar_stars ?? '?'} star<div class="muted" style="font-size:.75rem">${esc(sig(v.clinvar_revstat))}</div></td>
+      <td class="num">${fmt(n(v.sge_score), 2)} ${esc(v.sge_class || '')}</td>
+      <td class="num">${fmt(n(v.am_score), 2)}</td><td class="num">${fmt(n(v.gnomad_af))}</td>
+      <td class="muted" style="font-size:.78rem">${esc(sig(v.clinvar_consequence))}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+function show(key) {
+  if (!TABLE[key]) { out.innerHTML = `<p>No variant <code>${esc(key)}</code>. v0 covers BRCA1 and BRCA2 only.</p>`; return; }
+  location.hash = key;
+  out.innerHTML = card(row(key)) + `<p><a href="#" onclick="showDisagreements();return false">&larr; SGE vs ClinVar</a> ·
+    <a href="#triage" onclick="showTriage();return false">triage list</a></p>`;
+}
+
+function resolve(s) {
+  s = s.trim(); if (TABLE[s]) return s;
+  const m = s.toUpperCase().replace(':', ' ').match(/^(BRCA[12])\s+P?\.?\(?([A-Z]{1,3})(\d+)([A-Z]{1,3})\)?$/);
+  if (!m) return null;
+  const A = {ALA:'A',ARG:'R',ASN:'N',ASP:'D',CYS:'C',GLN:'Q',GLU:'E',GLY:'G',HIS:'H',ILE:'I',LEU:'L',
+             LYS:'K',MET:'M',PHE:'F',PRO:'P',SER:'S',THR:'T',TRP:'W',TYR:'Y',VAL:'V'};
+  const one = x => A[x] || (x.length === 1 ? x : null);
+  const want = `${one(m[2])}${m[3]}${one(m[4])}`;
+  return Object.keys(TABLE).find(k => TABLE[k].gene === m[1] &&
+    String(TABLE[k].protein_variant || '').replace('p.', '') === want) || null;
+}
+
+document.getElementById('f').onsubmit = e => {
+  e.preventDefault();
+  const k = resolve(q.value);
+  k ? show(k) : out.innerHTML = `<p>Nothing matching <code>${esc(q.value)}</code>. v0 covers BRCA1 and BRCA2 only.</p>`;
+};
+document.getElementById('triageBtn').onclick = showTriage;
+document.getElementById('disBtn').onclick = showDisagreements;
+addEventListener('hashchange', () => { const k = location.hash.slice(1); if (k && TABLE?.[k]) show(k); });
+</script>
+</html>
